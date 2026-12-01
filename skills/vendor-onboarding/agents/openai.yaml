@@ -1,0 +1,4 @@
+interface:
+  display_name: "Vendor Onboarding"
+  short_description: "Handle vendor onboarding mail and reports"
+  default_prompt: "Use $vendor-onboarding to process vendor onboarding events and mailbox obligations."

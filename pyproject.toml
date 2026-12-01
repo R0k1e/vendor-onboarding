@@ -1,0 +1,27 @@
+[project]
+name = "vendor-onboarding-eval"
+version = "0.1.0"
+description = "Vendor Onboarding: a long-horizon mailbox benchmark environment for agent harnesses"
+readme = "README.md"
+requires-python = ">=3.12"
+license = "MIT"
+dependencies = [
+    "cryptography>=46",
+    "httpx>=0.28",
+    "pyyaml>=6",
+]
+
+[project.scripts]
+vendor-onboarding-eval = "eval_framework.runner:main"
+
+[build-system]
+requires = ["setuptools>=77"]
+build-backend = "setuptools.build_meta"
+
+[tool.setuptools.packages.find]
+include = ["eval_framework*"]
+
+[dependency-groups]
+dev = [
+    "pytest>=8",
+]

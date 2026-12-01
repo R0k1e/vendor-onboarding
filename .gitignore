@@ -1,0 +1,19 @@
+# Local configuration and secrets
+.env
+config/provider.yml
+
+# Python / tooling
+.venv/
+.pytest_cache/
+.ruff_cache/
+__pycache__/
+*.pyc
+*.egg-info/
+
+# Run outputs and local runtime state
+eval_results/
+.runtime/
+tapes/
+.vendor-onboarding-eval-gateway.json
+.vendor-onboarding-eval-gateway.json.stale-*
+.pnpm-store/

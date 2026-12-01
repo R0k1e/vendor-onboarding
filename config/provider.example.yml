@@ -1,0 +1,42 @@
+# Model configuration for the Vendor Onboarding inference gateway.
+#
+#   cp config/provider.example.yml config/provider.yml
+#
+# config/provider.yml is git-ignored. Each entry is keyed by the model name you
+# pass as VENDOR_MODEL; the agent harnesses are given that name, and the
+# gateway serves every request with `model_name` from the entry's provider.
+#
+#   upstream     anthropic          Anthropic Messages API (official endpoint)
+#                openai             OpenAI Responses API (official endpoint)
+#                openai-compatible  any OpenAI-compatible endpoint; needs base_url
+#   model_name   the provider's model id
+#   api_key_env  name of the environment variable that holds the API key;
+#                keys are never written in this file (put them in .env)
+#   base_url     optional for anthropic/openai (official endpoint by default)
+#   wire         openai-compatible only: openai-chat-completions (default),
+#                openai-responses or anthropic
+#
+# These are the paper's model IDs. IDs follow provider naming and may need updating.
+
+models:
+  claude-opus-5:
+    upstream: anthropic
+    model_name: claude-opus-5
+    api_key_env: ANTHROPIC_API_KEY
+
+  claude-sonnet-5:
+    upstream: anthropic
+    model_name: claude-sonnet-5
+    api_key_env: ANTHROPIC_API_KEY
+
+  gpt-5.6-terra:
+    upstream: openai
+    model_name: gpt-5.6-terra
+    api_key_env: OPENAI_API_KEY
+
+  glm-5.3-flash:
+    upstream: openai-compatible
+    base_url: https://open.bigmodel.cn/api/paas/v4
+    wire: openai-chat-completions
+    model_name: glm-5.3-flash
+    api_key_env: GLM_API_KEY

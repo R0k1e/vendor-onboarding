@@ -1,0 +1,57 @@
+{
+  "schema_version": 3,
+  "comment": "Harness identities used by the four Vendor Onboarding baselines. runtime_images are provenance labels: every harness runs inside the single image built by docker_build.sh (vendor-onboarding-eval). Claude Code and Codex are npm packages installed into that image at the versions below; OpenClaw and Hermes are source checkouts that scripts/setup_baselines.py clones under .runtime/baselines at the pinned revisions.",
+  "harness_versions": {
+    "claude-code": "2.1.263",
+    "codex-cli": "0.153.4",
+    "openclaw": "2026.9.1",
+    "hermes-agent": "0.21.0"
+  },
+  "runtime_images": {
+    "openclaw": "vendor-onboarding-eval",
+    "codex": "vendor-onboarding-eval",
+    "claude": "vendor-onboarding-eval",
+    "hermes": "vendor-onboarding-eval"
+  },
+  "harness_packages": {
+    "openclaw": {
+      "kind": "npm",
+      "name": "openclaw",
+      "version": "2026.9.1"
+    },
+    "codex": {
+      "kind": "npm",
+      "name": "@openai/codex",
+      "version": "0.153.4"
+    },
+    "claude": {
+      "kind": "npm",
+      "name": "@anthropic-ai/claude-code",
+      "version": "2.1.263"
+    },
+    "hermes": {
+      "kind": "python",
+      "name": "hermes-agent",
+      "version": "0.21.0"
+    }
+  },
+  "baselines": {
+    "openclaw": {
+      "url": "https://github.com/openclaw/openclaw.git",
+      "version": "2026.9.1",
+      "tag": "v2026.9.1",
+      "revision": "ad6fe23aecb9b833d68139b0ddc9f239b894d2f1",
+      "directory": "openclaw",
+      "comment": "Upstream release v2026.9.1, unmodified. docker_run.sh installs its node_modules and warms its TypeScript build on first start."
+    },
+    "hermes": {
+      "url": "https://github.com/NousResearch/hermes-agent.git",
+      "version": "0.21.0",
+      "tag": "v2026.8.31",
+      "revision": "29112bef099274229cadff79cdff7bf7b99c4b77",
+      "directory": "hermes-agent",
+      "patch": "patches/hermes.patch",
+      "comment": "Upstream release v2026.8.31 (package version 0.21.0) plus patches/hermes.patch, applied by setup_baselines.py: custom-provider headers reach auxiliary clients, an explicitly selected Responses transport is honoured for custom providers, and the API server reports cache_read_tokens, inference_call_count and prompt_tokens_details.cached_tokens in chat-completions usage. docker_run.sh creates its virtualenv on first start."
+    }
+  }
+}

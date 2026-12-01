@@ -1,0 +1,312 @@
+Upstream: NousResearch/hermes-agent
+Revision: 29112bef099274229cadff79cdff7bf7b99c4b77
+License: MIT
+
+diff --git a/agent/auxiliary_client.py b/agent/auxiliary_client.py
+index 890174733..72dffdcfe 100644
+--- a/agent/auxiliary_client.py
++++ b/agent/auxiliary_client.py
+@@ -1229,6 +1229,54 @@ def _apply_user_default_headers(headers: dict | None) -> dict | None:
+     return merged or headers
+ 
+ 
++def _apply_custom_provider_headers(
++    headers: dict | None,
++    custom_entry: dict | None,
++    base_url: str = "",
++) -> dict | None:
++    """Merge a named custom provider's headers onto auxiliary client headers.
++
++    The main agent applies ``providers.<name>.extra_headers`` while it builds
++    its primary client.  Auxiliary calls are resolved independently, however,
++    and both the named-custom and bare-custom branches used to apply only
++    ``model.default_headers``.  That made task-scoped gateway headers disappear
++    from compression, vision, title-generation, and other side-channel
++    requests.
++
++    Provider-specific headers are the most specific configuration level, so
++    they win over the general ``model.default_headers`` values, matching the
++    precedence used by the main client.  Header values are deliberately never
++    logged: custom headers may contain gateway credentials.
++    """
++    merged = _apply_user_default_headers(headers)
++    try:
++        from hermes_cli.config import (
++            get_custom_provider_extra_headers,
++            normalize_extra_headers,
++        )
++
++        if isinstance(custom_entry, dict):
++            provider_headers = normalize_extra_headers(
++                custom_entry.get("extra_headers")
++            )
++        elif base_url:
++            # The WildClaw Hermes config uses ``provider: custom`` together
++            # with an explicit base_url, while the task id is stored in a
++            # separate ``providers.<name>`` entry.  Resolve that entry by
++            # route identity so the bare-custom path receives the same header
++            # as the named-custom path.
++            provider_headers = get_custom_provider_extra_headers(base_url)
++        else:
++            provider_headers = {}
++    except Exception:
++        return merged
++    if not provider_headers:
++        return merged
++    result = dict(merged or {})
++    result.update(provider_headers)
++    return result
++
++
+ def build_or_headers(or_config: dict | None = None) -> dict:
+     """Build OpenRouter headers, optionally including response-cache headers.
+ 
+@@ -6872,7 +6920,9 @@ def resolve_provider_client(
+                         extra["default_headers"] = dict(_ph_custom.default_headers)
+                 except Exception:
+                     pass
+-            _merged_custom = _apply_user_default_headers(extra.get("default_headers"))
++            _merged_custom = _apply_custom_provider_headers(
++                extra.get("default_headers"), None, custom_base,
++            )
+             if _merged_custom:
+                 extra["default_headers"] = _merged_custom
+             client = _create_openai_client(api_key=custom_key, base_url=_clean_base, **extra)
+@@ -6962,7 +7012,9 @@ def resolve_provider_client(
+                     raw_base_for_wrap = custom_base
+                 _clean_base2, _dq2 = _extract_url_query_params(openai_base)
+                 _extra2 = {"default_query": _dq2} if _dq2 else {}
+-                _headers2 = _apply_user_default_headers(_extra2.get("default_headers"))
++                _headers2 = _apply_custom_provider_headers(
++                    _extra2.get("default_headers"), custom_entry,
++                )
+                 if _headers2:
+                     _extra2["default_headers"] = _headers2
+                 logger.debug(
+@@ -6987,7 +7039,9 @@ def resolve_provider_client(
+                         _fallback_base = _to_openai_base_url(custom_base)
+                         _fb_clean, _fb_dq = _extract_url_query_params(_fallback_base)
+                         _fb_extra = {"default_query": _fb_dq} if _fb_dq else {}
+-                        _fb_headers = _apply_user_default_headers(_fb_extra.get("default_headers"))
++                        _fb_headers = _apply_custom_provider_headers(
++                            _fb_extra.get("default_headers"), custom_entry,
++                        )
+                         if _fb_headers:
+                             _fb_extra["default_headers"] = _fb_headers
+                         client = _create_openai_client(api_key=custom_key, base_url=_fb_clean, **_fb_extra)
+diff --git a/gateway/platforms/api_server.py b/gateway/platforms/api_server.py
+index 567d5b9bb..0e85366b0 100644
+--- a/gateway/platforms/api_server.py
++++ b/gateway/platforms/api_server.py
+@@ -5401,8 +5401,13 @@ class APIServerAdapter(BasePlatformAdapter):
+             ],
+             "usage": {
+                 "prompt_tokens": usage.get("input_tokens", 0),
++                "prompt_tokens_details": {
++                    "cached_tokens": usage.get("cache_read_tokens", 0),
++                },
+                 "completion_tokens": usage.get("output_tokens", 0),
+                 "total_tokens": usage.get("total_tokens", 0),
++                "cache_read_tokens": usage.get("cache_read_tokens", 0),
++                "inference_call_count": usage.get("inference_call_count", 0),
+             },
+         }
+         if is_partial or is_failed or not completed:
+@@ -5557,8 +5562,13 @@ class APIServerAdapter(BasePlatformAdapter):
+                 "choices": [{"index": 0, "delta": {}, "finish_reason": finish_reason}],
+                 "usage": {
+                     "prompt_tokens": usage.get("input_tokens", 0),
++                    "prompt_tokens_details": {
++                        "cached_tokens": usage.get("cache_read_tokens", 0),
++                    },
+                     "completion_tokens": usage.get("output_tokens", 0),
+                     "total_tokens": usage.get("total_tokens", 0),
++                    "cache_read_tokens": usage.get("cache_read_tokens", 0),
++                    "inference_call_count": usage.get("inference_call_count", 0),
+                 },
+             }
+             if finish_reason != "stop":
+@@ -7361,9 +7371,11 @@ class APIServerAdapter(BasePlatformAdapter):
+                         task_id=effective_task_id,
+                     )
+                     usage = {
+-                        "input_tokens": getattr(agent, "session_prompt_tokens", 0) or 0,
+-                        "output_tokens": getattr(agent, "session_completion_tokens", 0) or 0,
+-                        "total_tokens": getattr(agent, "session_total_tokens", 0) or 0,
++                        "input_tokens": result.get("prompt_tokens", getattr(agent, "session_prompt_tokens", 0)) or 0,
++                        "output_tokens": result.get("completion_tokens", getattr(agent, "session_completion_tokens", 0)) or 0,
++                        "total_tokens": result.get("total_tokens", getattr(agent, "session_total_tokens", 0)) or 0,
++                        "cache_read_tokens": result.get("cache_read_tokens", 0) or 0,
++                        "inference_call_count": result.get("api_calls", 0) or 0,
+                     }
+                     # Include the effective session ID in the result so callers
+                     # (e.g. X-Hermes-Session-Id header) can track compression-
+diff --git a/gateway/platforms/api_server_runs.py b/gateway/platforms/api_server_runs.py
+index 116d6a7c3..7631b16e4 100644
+--- a/gateway/platforms/api_server_runs.py
++++ b/gateway/platforms/api_server_runs.py
+@@ -855,6 +855,8 @@ async def _handle_runs(
+                         "input_tokens": getattr(agent, "session_prompt_tokens", 0) or 0,
+                         "output_tokens": getattr(agent, "session_completion_tokens", 0) or 0,
+                         "total_tokens": getattr(agent, "session_total_tokens", 0) or 0,
++                        "cache_read_tokens": r.get("cache_read_tokens", 0) if isinstance(r, dict) else 0,
++                        "inference_call_count": r.get("api_calls", 0) if isinstance(r, dict) else 0,
+                     }
+                     return r, u
+ 
+diff --git a/hermes_cli/runtime_provider.py b/hermes_cli/runtime_provider.py
+index b663a92ca..2808ea9e9 100644
+--- a/hermes_cli/runtime_provider.py
++++ b/hermes_cli/runtime_provider.py
+@@ -222,13 +222,6 @@ def _resolve_plain_custom_api_mode(model_cfg: Dict[str, Any], base_url: str) ->
+     # Note: api.meta.ai is handled by _detect_api_mode_for_url (returns codex_responses), so the suppression guard below does not fire for Meta.
+     detected_mode = _detect_api_mode_for_url(base_url)
+ 
+-    if configured_mode == "codex_responses" and detected_mode != "codex_responses":
+-        logger.info(
+-            "Ignoring persisted custom api_mode=codex_responses for non-OpenAI endpoint %s",
+-            base_url or "(unknown)",
+-        )
+-        configured_mode = None
+-
+     return configured_mode or detected_mode or "chat_completions"
+ 
+ 
+diff --git a/tests/agent/test_auxiliary_user_default_headers.py b/tests/agent/test_auxiliary_user_default_headers.py
+index 2e9fafdb1..3602f6d62 100644
+--- a/tests/agent/test_auxiliary_user_default_headers.py
++++ b/tests/agent/test_auxiliary_user_default_headers.py
+@@ -118,3 +118,64 @@ class TestAuxClientHonorsUserDefaultHeaders:
+         assert client is not None
+         headers = mock_openai.call_args.kwargs.get("default_headers", {}) or {}
+         assert headers.get("User-Agent") == "curl/8.7.1"
++
++    def test_named_custom_provider_applies_provider_headers(self, tmp_path):
++        """Named auxiliary clients preserve per-provider gateway headers."""
++        _write_config(tmp_path, {
++            "model": {
++                "default": "test-model",
++                "default_headers": {"X-General": "model-value"},
++            },
++            "custom_providers": [
++                {
++                    "name": "my-gw",
++                    "base_url": "http://my-gw.local/v1",
++                    "api_key": "k",
++                    "extra_headers": {
++                        "X-Gateway-Task-Id": "task-123",
++                        "X-General": "provider-value",
++                    },
++                },
++            ],
++        })
++        with patch("agent.auxiliary_client.OpenAI") as mock_openai:
++            mock_openai.return_value = MagicMock()
++            from agent.auxiliary_client import resolve_provider_client
++            client, model = resolve_provider_client("my-gw", "test-model")
++
++        assert client is not None
++        headers = mock_openai.call_args.kwargs.get("default_headers", {}) or {}
++        assert headers["X-Gateway-Task-Id"] == "task-123"
++        # Provider-specific configuration is more specific than the model-wide
++        # default, just as it is for the main client.
++        assert headers["X-General"] == "provider-value"
++
++    def test_bare_custom_endpoint_looks_up_provider_headers_by_route(self, tmp_path):
++        """The WildClaw-style bare custom route keeps task correlation headers."""
++        base_url = "http://my-gw.local/v1"
++        _write_config(tmp_path, {
++            "model": {
++                "default": "test-model",
++                "provider": "custom",
++                "base_url": base_url,
++            },
++            "providers": {
++                "wildclaw_gateway": {
++                    "base_url": base_url,
++                    "extra_headers": {"X-Gateway-Task-Id": "task-456"},
++                },
++            },
++        })
++        with patch("agent.auxiliary_client.OpenAI") as mock_openai:
++            mock_openai.return_value = MagicMock()
++            from agent.auxiliary_client import resolve_provider_client
++            client, model = resolve_provider_client(
++                "custom",
++                "test-model",
++                explicit_base_url=base_url,
++                explicit_api_key="k",
++            )
++
++        assert client is not None
++        headers = mock_openai.call_args.kwargs.get("default_headers", {}) or {}
++        assert headers["X-Gateway-Task-Id"] == "task-456"
+diff --git a/tests/gateway/test_api_server.py b/tests/gateway/test_api_server.py
+index ecb49cd7a..2a78406c4 100644
+--- a/tests/gateway/test_api_server.py
++++ b/tests/gateway/test_api_server.py
+@@ -381,7 +381,13 @@ class TestAgentExecution:
+         # here doesn't set an explicit session_id string so the guard skips
+         # the annotation — header will fall back to the provided session_id.
+         assert result["final_response"] == "ok"
+-        assert usage == {"input_tokens": 1, "output_tokens": 2, "total_tokens": 3}
++        assert usage == {
++            "input_tokens": 1,
++            "output_tokens": 2,
++            "total_tokens": 3,
++            "cache_read_tokens": 0,
++            "inference_call_count": 0,
++        }
+         create_kwargs = mock_create_agent.call_args.kwargs
+         assert create_kwargs["requested_model"] == "MiniMax-M3"
+         assert create_kwargs["requested_provider"] == "minimax"
+@@ -2091,6 +2097,49 @@ class TestUsageCounting:
+             assert data["usage"]["total_tokens"] == 150
+ 
+ 
++    @pytest.mark.asyncio
++    async def test_chat_completions_exports_usage_components_and_rotated_session(
++        self, adapter
++    ):
++        mock_result = {
++            "final_response": "Done",
++            "messages": [],
++            "api_calls": 4,
++            "session_id": "compression-child",
++        }
++        usage = {
++            "input_tokens": 100,
++            "output_tokens": 50,
++            "total_tokens": 150,
++            "cache_read_tokens": 70,
++            "inference_call_count": 4,
++        }
++
++        app = _create_app(adapter)
++        async with TestClient(TestServer(app)) as cli:
++            with patch.object(adapter, "_run_agent", new_callable=AsyncMock) as mock_run:
++                mock_run.return_value = (mock_result, usage)
++                resp = await cli.post(
++                    "/v1/chat/completions",
++                    json={
++                        "model": "hermes-agent",
++                        "messages": [{"role": "user", "content": "Hi"}],
++                    },
++                )
++
++            assert resp.status == 200
++            data = await resp.json()
++            assert resp.headers["X-Hermes-Session-Id"] == "compression-child"
++            assert data["usage"] == {
++                "prompt_tokens": 100,
++                "prompt_tokens_details": {"cached_tokens": 70},
++                "completion_tokens": 50,
++                "total_tokens": 150,
++                "cache_read_tokens": 70,
++                "inference_call_count": 4,
++            }
++
++
+ # ---------------------------------------------------------------------------
+ # Truncation
+ # ---------------------------------------------------------------------------

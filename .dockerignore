@@ -1,0 +1,16 @@
+# The Dockerfile COPYs only pyproject.toml, uv.lock and .python-version; the
+# baseline checkouts are supplied by the bind mount at run time (docker_run.sh)
+# and are large once provisioned (OpenClaw's node_modules alone is ~2 GB).
+.git/
+.env
+config/provider.yml
+eval_results/
+.runtime/
+tapes/
+**/__pycache__/
+**/*.pyc
+**/.venv/
+.pytest_cache/
+.ruff_cache/
+*.egg-info/
+docs/
